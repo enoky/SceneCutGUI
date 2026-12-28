@@ -16,7 +16,7 @@ def _decode_video(path, width, height):
     try:
         stream, _ = (
             ffmpeg.input(path)
-            .output("pipe:", format="rawvideo", pix_fmt="rgb24", s=f"{width}x{height}", vsync="passthrough")
+            .output("pipe:", format="rawvideo", pix_fmt="rgb24", s=f"{width}x{height}", fps_mode="passthrough")
             .run(capture_stdout=True, capture_stderr=True)
         )
     except ffmpeg.Error as e:
