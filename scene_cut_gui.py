@@ -614,23 +614,33 @@ def _autoshot_load_model(weights_path: str, device: str):
 
 
 def _autoshot_frame_generator(video_path: str, width: int = 48, height: int = 27):
+    import tempfile
     import numpy as np
     
     frame_size = width * height * 3
     cmd = [
         "ffmpeg", "-v", "error", 
-        "-vsync", "0",          # Force frame-exact passthrough
         "-i", video_path,
+        # Frame-exact passthrough. An output option, so it must follow -i.
+        # (Replaces -vsync, which newer FFmpeg releases removed.)
+        "-fps_mode", "passthrough",
         "-f", "rawvideo", "-pix_fmt", "rgb24",
         "-s", f"{width}x{height}", "-"
     ]
     
     creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    process = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        creationflags=creationflags
-    )
+    # stderr goes to a file: an undrained pipe would stall ffmpeg once it fills.
+    stderr_file = tempfile.TemporaryFile()
+    try:
+        process = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=stderr_file,
+            creationflags=creationflags
+        )
+    except Exception:
+        stderr_file.close()
+        raise
     
+    frames_read = 0
     try:
         while True:
             # Read a chunk of frames to reduce overhead (50 frames ~ 200KB)
@@ -645,17 +655,27 @@ def _autoshot_frame_generator(video_path: str, width: int = 48, height: int = 27
                 break 
                 
             frames = np.frombuffer(raw[:n_frames*frame_size], dtype=np.uint8).reshape((n_frames, height, width, 3))
+            frames_read += n_frames
             yield frames
             
             if n_bytes < chunk_size:
                 break
+
+        # Reached only at end of stream, not when the consumer aborts early.
+        returncode = process.wait()
+        if returncode != 0:
+            stderr_file.seek(0)
+            detail = stderr_file.read().decode("utf-8", "replace").strip()[-2000:]
+            if frames_read == 0:
+                raise RuntimeError(f"FFmpeg failed to decode {video_path} (exit code {returncode}):\n{detail}")
+            logger.warning("FFmpeg exited with code %s after %d frames: %s", returncode, frames_read, detail)
     except Exception as e:
         logger.error(f"FFmpeg streaming error: {e}")
         raise
     finally:
         if process.stdout: process.stdout.close()
-        if process.stderr: process.stderr.close()
         process.wait()
+        stderr_file.close()
 
 
 
