@@ -183,3 +183,7 @@ cython_debug/
 # Custom Exclusions
 /weights
 config.json
+
+# Local downloads (too large for GitHub)
+/weights.zip
+*.whl
